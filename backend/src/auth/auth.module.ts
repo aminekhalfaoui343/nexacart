@@ -1,5 +1,5 @@
 import "dotenv/config";
-
+import { RolesGuard } from "./guards/roles/roles.guard.js";
 import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 import { PassportModule } from "@nestjs/passport";
@@ -31,7 +31,7 @@ import { JwtStrategy } from "./strategies/jwt.strategy/jwt.strategy.js";
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, RolesGuard],
   exports: [AuthService, PassportModule],
 })
 export class AuthModule {}

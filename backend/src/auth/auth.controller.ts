@@ -6,6 +6,8 @@ import {
   Req,
   UseGuards,
 } from "@nestjs/common";
+import { Roles } from "./decorators/roles/roles.decorator.js";
+import { RolesGuard } from "./guards/roles/roles.guard.js";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
 
@@ -44,5 +46,14 @@ export class AuthController {
   @ApiBearerAuth()
   getProfile(@Req() request: AuthenticatedRequest) {
     return request.user;
+  }
+
+  @Get("admin-test")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("ADMIN")
+  adminTest() {
+    return {
+      message: "Welcome, administrator!",
+    };
   }
 }
