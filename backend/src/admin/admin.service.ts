@@ -3,9 +3,21 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { ForbiddenException } from "@nestjs/common";
+import { UpdateCustomerStatusDto } from "./dto/update-customer-status.dto/update-customer-status.dto.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreateProductDto } from "./dto/create-product.dto/create-product.dto.js";
 import { UpdateProductDto } from "./dto/update-product.dto/update-product.dto.js";
+import { CreateCategoryDto } from "./dto/create-category.dto/create-category.dto.js";
+import { UpdateCategoryDto } from "./dto/update-category.dto/update-category.dto.js";
+import { BadRequestException } from "@nestjs/common";
+import {
+  OrderStatus,
+  PaymentStatus,
+} from "../generated/prisma/client.js";
+import { FindAdminOrdersQueryDto } from "./dto/find-admin-orders-query.dto/find-admin-orders-query.dto.js";
+import { UpdateOrderStatusDto } from "./dto/update-order-status.dto/update-order-status.dto.js";
+import { UpdatePaymentStatusDto } from "./dto/update-payment-status.dto/update-payment-status.dto.js";
 
 @Injectable()
 export class AdminService {
@@ -179,4 +191,368 @@ export class AdminService {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
   }
+
+
+  async findAllCategories() {
+    return this.prisma.category.findMany({
+      include: {
+        _count: {
+          select: { products: true },
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+  }
+
+  async createCategory(dto: CreateCategoryDto) {
+    const slug = this.generateSlug(dto.name);
+
+    if (!slug) {
+      throw new ConflictException("Category name cannot generate a valid slug");
+    }
+
+    const existingCategory = await this.prisma.category.findUnique({
+      where: { slug },
+    });
+
+    if (existingCategory) {
+      throw new ConflictException("A category with this name already exists");
+    }
+
+    return this.prisma.category.create({
+      data: {
+        name: dto.name.trim(),
+        slug,
+        description: dto.description,
+      },
+    });
+  }
+
+  async updateCategory(id: number, dto: UpdateCategoryDto) {
+    const existingCategory = await this.prisma.category.findUnique({
+      where: { id },
+    });
+
+    if (!existingCategory) {
+      throw new NotFoundException("Category not found");
+    }
+
+    const newSlug =
+      dto.name !== undefined ? this.generateSlug(dto.name) : undefined;
+
+    if (newSlug !== undefined && !newSlug) {
+      throw new ConflictException("Category name cannot generate a valid slug");
+    }
+
+    if (newSlug !== undefined) {
+      const duplicate = await this.prisma.category.findFirst({
+        where: {
+          slug: newSlug,
+          id: { not: id },
+        },
+      });
+
+      if (duplicate) {
+        throw new ConflictException("Another category already uses this name");
+      }
+    }
+
+    return this.prisma.category.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined && {
+          name: dto.name.trim(),
+          slug: newSlug,
+        }),
+        ...(dto.description !== undefined && {
+          description: dto.description,
+        }),
+      },
+      include: {
+        _count: {
+          select: { products: true },
+        },
+      },
+    });
+  }
+
+  async deleteCategory(id: number) {
+    const category = await this.prisma.category.findUnique({
+      where: { id },
+      include: {
+        _count: {
+          select: { products: true },
+        },
+      },
+    });
+
+    if (!category) {
+      throw new NotFoundException("Category not found");
+    }
+
+    if (category._count.products > 0) {
+      throw new ConflictException(
+        "Cannot delete a category that contains products",
+      );
+    }
+
+    return this.prisma.category.delete({
+      where: { id },
+    });
+  }
+
+
+  async findAllOrders(query: FindAdminOrdersQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const skip = (page - 1) * limit;
+
+    const [orders, total] = await this.prisma.$transaction([
+      this.prisma.order.findMany({
+        skip,
+        take: limit,
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+            },
+          },
+          items: true,
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      this.prisma.order.count(),
+    ]);
+
+    return {
+      data: orders,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async findOrderById(id: number) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+      include: {
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+          },
+        },
+        items: true,
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException("Order not found");
+    }
+
+    return order;
+  }
+
+  async updateOrderStatus(id: number, dto: UpdateOrderStatusDto) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+    });
+
+    if (!order) {
+      throw new NotFoundException("Order not found");
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException("A cancelled order cannot be updated");
+    }
+
+    if (dto.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException(
+        "Use the cancellation workflow to cancel an order",
+      );
+    }
+
+    const allowedTransitions: Record<OrderStatus, OrderStatus[]> = {
+      PENDING: [OrderStatus.CONFIRMED],
+      CONFIRMED: [OrderStatus.PROCESSING],
+      PROCESSING: [OrderStatus.SHIPPED],
+      SHIPPED: [OrderStatus.DELIVERED],
+      DELIVERED: [],
+      CANCELLED: [],
+    };
+
+    if (
+      dto.status !== order.status &&
+      !allowedTransitions[order.status].includes(dto.status)
+    ) {
+      throw new BadRequestException(
+        `Cannot change order status from ${order.status} to ${dto.status}`,
+      );
+    }
+
+    return this.prisma.order.update({
+      where: { id },
+      data: { status: dto.status },
+      include: { items: true },
+    });
+  }
+
+  async updatePaymentStatus(id: number, dto: UpdatePaymentStatusDto) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+    });
+
+    if (!order) {
+      throw new NotFoundException("Order not found");
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException(
+        "Payment status cannot be changed for a cancelled order",
+      );
+    }
+
+    if (
+      order.paymentStatus === PaymentStatus.PAID &&
+      dto.status !== PaymentStatus.PAID
+    ) {
+      throw new BadRequestException(
+        "A paid order cannot be reverted without a refund workflow",
+      );
+    }
+
+    return this.prisma.order.update({
+      where: { id },
+      data: { paymentStatus: dto.status },
+      include: { items: true },
+    });
+  }
+
+
+  async findAllCustomers(query: FindAdminOrdersQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const skip = (page - 1) * limit;
+
+    const where = { role: "CUSTOMER" as const };
+
+    const [customers, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+          phone: true,
+          isActive: true,
+          createdAt: true,
+          _count: {
+            select: { orders: true },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return {
+      data: customers,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async findCustomerById(id: number) {
+    const customer = await this.prisma.user.findFirst({
+      where: {
+        id,
+        role: "CUSTOMER",
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+        orders: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            paymentStatus: true,
+            total: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        },
+        _count: {
+          select: { orders: true },
+        },
+      },
+    });
+
+    if (!customer) {
+      throw new NotFoundException("Customer not found");
+    }
+
+    return customer;
+  }
+
+  async updateCustomerStatus(
+    id: number,
+    actorUserId: number,
+    dto: UpdateCustomerStatusDto,
+  ) {
+    if (id === actorUserId) {
+      throw new ForbiddenException(
+        "You cannot change your own administrator account status here",
+      );
+    }
+
+    const customer = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        role: true,
+      },
+    });
+
+    if (!customer || customer.role !== "CUSTOMER") {
+      throw new NotFoundException("Customer not found");
+    }
+
+    return this.prisma.user.update({
+      where: { id },
+      data: { isActive: dto.isActive },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        isActive: true,
+        updatedAt: true,
+      },
+    });
+  }
+
 }
