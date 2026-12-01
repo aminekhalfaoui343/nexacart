@@ -3,6 +3,8 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { FindInventoryQueryDto } from "./dto/find-inventory-query.dto/find-inventory-query.dto.js";
+import { UpdateProductStockDto } from "./dto/update-product-stock.dto/update-product-stock.dto.js";
 import { ForbiddenException } from "@nestjs/common";
 import { UpdateCustomerStatusDto } from "./dto/update-customer-status.dto/update-customer-status.dto.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -192,7 +194,7 @@ export class AdminService {
       .replace(/^-+|-+$/g, "");
   }
 
-
+  // Category methods
   async findAllCategories() {
     return this.prisma.category.findMany({
       include: {
@@ -301,8 +303,11 @@ export class AdminService {
     });
   }
 
-
-  async findAllOrders(query: FindAdminOrdersQueryDto) {
+  // Order methods
+  async findAllOrders(query: {
+  page: number;
+  limit: number;
+}) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
     const skip = (page - 1) * limit;
@@ -437,8 +442,11 @@ export class AdminService {
     });
   }
 
-
-  async findAllCustomers(query: FindAdminOrdersQueryDto) {
+// Customers Methods
+async findAllCustomers(query: {
+  page: number;
+  limit: number;
+}) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
     const skip = (page - 1) * limit;
@@ -551,6 +559,120 @@ export class AdminService {
         email: true,
         isActive: true,
         updatedAt: true,
+      },
+    });
+  }
+
+  // Inventory methods
+  async getInventorySummary() {
+    const [totalProducts, outOfStock, lowStock, stockAggregate] =
+      await this.prisma.$transaction([
+        this.prisma.product.count(),
+        this.prisma.product.count({
+          where: { stock: 0 },
+        }),
+        this.prisma.product.count({
+          where: {
+            stock: {
+              gt: 0,
+              lte: 5,
+            },
+          },
+        }),
+        this.prisma.product.aggregate({
+          _sum: { stock: true },
+        }),
+      ]);
+
+    return {
+      totalProducts,
+      outOfStock,
+      lowStock,
+      inStock: totalProducts - outOfStock - lowStock,
+      totalUnits: stockAggregate._sum.stock ?? 0,
+      lowStockThreshold: 5,
+    };
+  }
+
+async findInventoryProducts(query: {
+  page: number;
+  limit: number;
+  status: string;
+  threshold: number;
+}) {
+    const { page, limit, status, threshold } = query;
+    const skip = (page - 1) * limit;
+
+    let where = {};
+
+    if (query.status === "LOW_STOCK") {
+      where = {
+        stock: { gt: 0, lte: threshold },
+      };
+    } else if (query.status === "OUT_OF_STOCK") {
+      where = {
+        stock: 0,
+      };
+    } else if (query.status === "IN_STOCK") {
+      where = {
+        stock: { gt: threshold },
+      };
+    }
+
+    const [products, total] = await this.prisma.$transaction([
+      this.prisma.product.findMany({
+        where,
+        skip,
+        take: limit,
+        include: {
+          category: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+            },
+          },
+        },
+        orderBy: [
+          { stock: "asc" },
+          { name: "asc" },
+        ],
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    return {
+      data: products,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        status: query.status ?? "ALL",
+        threshold,
+      },
+    };
+  }
+
+  async updateProductStock(
+    id: number,
+    dto: UpdateProductStockDto,
+  ) {
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+    });
+
+    if (!product) {
+      throw new NotFoundException("Product not found");
+    }
+
+    return this.prisma.product.update({
+      where: { id },
+      data: {
+        stock: dto.stock,
+      },
+      include: {
+        category: true,
       },
     });
   }
