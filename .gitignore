@@ -31,7 +31,34 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # env files (can opt-in for committing if needed)
-.env*
+.env
+.env.*
+!.env.example
+
+# secrets & keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+
+# AI tooling / agent skills (local only)
+.agents/
+.claude/
+.windsurf/
+.cursor/
+.aider*
+skills-lock.json
+
+# session / conversation logs
+session-*.md
+*.session.md
+*.ses
 
 # vercel
 .vercel
