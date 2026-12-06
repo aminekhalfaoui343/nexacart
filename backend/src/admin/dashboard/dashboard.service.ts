@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service.js";
+import { OrderStatus, Prisma } from "../../generated/prisma/client.js";
 import { FindSalesQueryDto } from "./dto/find-sales-query/find-sales-query.js";
-import { FindRecentOrdersQueryDto } from "./dto/find-recent-orders-query/find-recent-orders-query.js";
 
 @Injectable()
 export class DashboardService {
@@ -137,6 +137,167 @@ export class DashboardService {
     };
   }
   
+  async getOrderStats() {
+    const [grouped, total] = await this.prisma.$transaction([
+      this.prisma.order.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      this.prisma.order.count(),
+    ]);
+
+    const countsByStatus = new Map(
+      grouped.map((row) => [row.status, row._count._all]),
+    );
+
+    const data = Object.values(OrderStatus).map((status) => {
+      const count = countsByStatus.get(status) ?? 0;
+      const percentage =
+        total === 0 ? 0 : Number(((count / total) * 100).toFixed(2));
+
+      return {
+        status,
+        count,
+        percentage,
+      };
+    });
+
+    return {
+      data,
+      total,
+    };
+  }
+
+  async getTopProducts(limit: number) {
+    const where: Prisma.OrderItemWhereInput = {
+      productId: { not: null },
+      order: {
+        paymentStatus: "PAID",
+        status: { not: "CANCELLED" },
+      },
+    };
+
+    const grouped = await this.prisma.orderItem.groupBy({
+      by: ["productId"],
+      where,
+      _sum: {
+        quantity: true,
+        lineTotal: true,
+      },
+      orderBy: [
+        { _sum: { quantity: "desc" } },
+        { _sum: { lineTotal: "desc" } },
+        { productId: "asc" },
+      ],
+      take: limit,
+    });
+
+    const productIds = grouped
+      .map((row) => row.productId)
+      .filter((productId): productId is number => productId !== null);
+
+    if (productIds.length === 0) {
+      return {
+        data: [],
+        total: 0,
+      };
+    }
+
+    const [products, orderItems] = await this.prisma.$transaction([
+      this.prisma.product.findMany({
+        where: {
+          id: { in: productIds },
+        },
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          imageUrl: true,
+          isActive: true,
+        },
+      }),
+
+      this.prisma.orderItem.findMany({
+        where: {
+          ...where,
+          productId: { in: productIds },
+        },
+        select: {
+          productId: true,
+          orderId: true,
+          productName: true,
+          productSku: true,
+          imageUrl: true,
+        },
+        distinct: ["productId", "orderId"],
+      }),
+    ]);
+
+    const productById = new Map(
+      products.map((product) => [product.id, product]),
+    );
+
+    const snapshotByProductId = new Map<
+      number,
+      { productName: string; productSku: string; imageUrl: string }
+    >();
+
+    const ordersByProductId = new Map<number, number>();
+
+    for (const item of orderItems) {
+      if (item.productId === null) {
+        continue;
+      }
+
+      if (!snapshotByProductId.has(item.productId)) {
+        snapshotByProductId.set(item.productId, {
+          productName: item.productName,
+          productSku: item.productSku,
+          imageUrl: item.imageUrl,
+        });
+      }
+
+      ordersByProductId.set(
+        item.productId,
+        (ordersByProductId.get(item.productId) ?? 0) + 1,
+      );
+    }
+
+    const data = grouped.flatMap((row) => {
+      if (row.productId === null) {
+        return [];
+      }
+
+      const productId = row.productId;
+      const product = productById.get(productId);
+      const snapshot = snapshotByProductId.get(productId);
+      const productUnavailable = !product || !product.isActive;
+
+      return [
+        {
+          productId,
+          name: productUnavailable
+            ? snapshot?.productName ?? product?.name ?? null
+            : product.name,
+          sku: productUnavailable
+            ? snapshot?.productSku ?? product?.sku ?? null
+            : product.sku,
+          imageUrl: productUnavailable
+            ? snapshot?.imageUrl ?? product?.imageUrl ?? null
+            : product.imageUrl,
+          quantitySold: Number(row._sum.quantity ?? 0),
+          revenue: Number(row._sum.lineTotal ?? 0),
+          ordersCount: ordersByProductId.get(productId) ?? 0,
+        },
+      ];
+    });
+
+    return {
+      data,
+      total: data.length,
+    };
+  }
+
   async getRecentOrders(limit: number) {
 
     const orders = await this.prisma.order.findMany({
