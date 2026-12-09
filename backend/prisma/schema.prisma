@@ -27,8 +27,8 @@ model Product {
   brand       String
   sku         String @unique
 
-  price         Decimal  @db.Decimal(10, 2)
-  originalPrice Decimal? @db.Decimal(10, 2)
+  price         Decimal  @db.Decimal(12, 3)
+  originalPrice Decimal? @db.Decimal(12, 3)
 
   rating       Float   @default(0)
   reviewsCount Int     @default(0)
@@ -76,6 +76,23 @@ enum PaymentStatus {
 enum PaymentMethod {
   CASH_ON_DELIVERY
   ONLINE
+}
+
+enum PaymentAttemptStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  EXPIRED
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum PaymentWebhookStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
 }
 
 model User {
@@ -163,9 +180,9 @@ model OrderItem {
   productSku  String
   imageUrl    String
 
-  unitPrice Decimal @db.Decimal(10, 2)
+  unitPrice Decimal @db.Decimal(12, 3)
   quantity  Int
-  lineTotal Decimal @db.Decimal(10, 2)
+  lineTotal Decimal @db.Decimal(12, 3)
 
   createdAt DateTime @default(now())
 
@@ -184,10 +201,10 @@ model Order {
   paymentStatus PaymentStatus @default(PENDING)
   paymentMethod PaymentMethod @default(CASH_ON_DELIVERY)
 
-  subtotal     Decimal @db.Decimal(10, 2)
-  shippingCost Decimal @default(0) @db.Decimal(10, 2)
-  discount     Decimal @default(0) @db.Decimal(10, 2)
-  total        Decimal @db.Decimal(10, 2)
+  subtotal     Decimal @db.Decimal(12, 3)
+  shippingCost Decimal @default(0) @db.Decimal(12, 3)
+  discount     Decimal @default(0) @db.Decimal(12, 3)
+  total        Decimal @db.Decimal(12, 3)
 
   customerEmail String
   customerPhone String
@@ -199,12 +216,87 @@ model Order {
   shippingCountry    String
   notes              String? @db.Text
 
-  items OrderItem[]
+  items    OrderItem[]
+  payments Payment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([userId])
   @@index([status])
+  @@index([createdAt])
+}
+
+model Payment {
+  id Int @id @default(autoincrement())
+
+  orderId Int
+  order   Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  provider          String
+  providerPaymentId String?
+  providerStatus    String?
+  method            PaymentMethod        @default(ONLINE)
+  status            PaymentAttemptStatus @default(PENDING)
+
+  amount   Decimal @db.Decimal(12, 3)
+  currency String  @default("TND")
+
+  idempotencyKey String?
+  expiresAt      DateTime?
+
+  failureCode    String?
+  failureMessage String?
+
+  reconciliationRequired Boolean @default(false)
+
+  paidAt     DateTime?
+  failedAt   DateTime?
+  expiredAt  DateTime?
+  refundedAt DateTime?
+
+  metadata Json?
+
+  webhookEvents PaymentWebhookEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, providerPaymentId])
+  @@unique([orderId, idempotencyKey])
+  @@index([orderId])
+  @@index([status])
+  @@index([expiresAt])
+  @@index([createdAt])
+}
+
+model PaymentWebhookEvent {
+  id Int @id @default(autoincrement())
+
+  provider        String
+  eventKey        String  @unique
+  providerEventId String?
+  eventType       String
+
+  orderId           Int?
+  paymentId         Int?
+  providerPaymentId String?
+  payment           Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  payload     Json
+  payloadHash String
+
+  status        PaymentWebhookStatus @default(RECEIVED)
+  attempts      Int                  @default(0)
+  nextAttemptAt DateTime?
+  lastError     String?
+
+  processedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([provider, providerEventId])
+  @@index([paymentId])
+  @@index([status, nextAttemptAt])
   @@index([createdAt])
 }

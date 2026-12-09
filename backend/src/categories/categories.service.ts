@@ -1,6 +1,24 @@
 
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { Prisma } from "../generated/prisma/client.js";
+import {
+  moneyToString,
+  moneyToStringOrNull,
+} from "../common/money.js";
+
+function serializeProduct<
+  T extends {
+    price: Prisma.Decimal;
+    originalPrice: Prisma.Decimal | null;
+  },
+>(product: T) {
+  return {
+    ...product,
+    price: moneyToString(product.price),
+    originalPrice: moneyToStringOrNull(product.originalPrice),
+  };
+}
 
 @Injectable()
 export class CategoriesService {
@@ -44,6 +62,11 @@ export class CategoriesService {
       );
     }
 
-    return category;
+    return {
+      ...category,
+      products: category.products.map((product) =>
+        serializeProduct(product),
+      ),
+    };
   }
 }

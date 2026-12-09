@@ -16,7 +16,12 @@ import { BadRequestException } from "@nestjs/common";
 import {
   OrderStatus,
   PaymentStatus,
+  Prisma,
 } from "../generated/prisma/client.js";
+import {
+  moneyToString,
+  moneyToStringOrNull,
+} from "../common/money.js";
 import { FindAdminOrdersQueryDto } from "./dto/find-admin-orders-query.dto/find-admin-orders-query.dto.js";
 import { UpdateOrderStatusDto } from "./dto/update-order-status.dto/update-order-status.dto.js";
 import { UpdatePaymentStatusDto } from "./dto/update-payment-status.dto/update-payment-status.dto.js";
@@ -27,7 +32,7 @@ export class AdminService {
 
   // List all products, including inactive products
   async findAllProducts() {
-    return this.prisma.product.findMany({
+    const products = await this.prisma.product.findMany({
       include: {
         category: true,
       },
@@ -35,6 +40,8 @@ export class AdminService {
         createdAt: "desc",
       },
     });
+
+    return products.map((product) => this.serializeProduct(product));
   }
 
   // Create a new product
@@ -62,7 +69,7 @@ export class AdminService {
       );
     }
 
-    return this.prisma.product.create({
+    const product = await this.prisma.product.create({
       data: {
         name: dto.name,
         slug: this.generateSlug(dto.name),
@@ -83,6 +90,8 @@ export class AdminService {
         category: true,
       },
     });
+
+    return this.serializeProduct(product);
   }
 
   // Update an existing product
@@ -125,7 +134,7 @@ export class AdminService {
       );
     }
 
-    return this.prisma.product.update({
+    const product = await this.prisma.product.update({
       where: { id },
       data: {
         ...(dto.name !== undefined && {
@@ -161,6 +170,8 @@ export class AdminService {
         category: true,
       },
     });
+
+    return this.serializeProduct(product);
   }
 
   // Soft delete: deactivate instead of permanently deleting
@@ -173,7 +184,7 @@ export class AdminService {
       throw new NotFoundException("Product not found");
     }
 
-    return this.prisma.product.update({
+    const updated = await this.prisma.product.update({
       where: { id },
       data: {
         isActive: false,
@@ -182,6 +193,56 @@ export class AdminService {
         category: true,
       },
     });
+
+    return this.serializeProduct(updated);
+  }
+
+  private serializeProduct<
+    T extends {
+      price: Prisma.Decimal;
+      originalPrice: Prisma.Decimal | null;
+    },
+  >(product: T) {
+    return {
+      ...product,
+      price: moneyToString(product.price),
+      originalPrice: moneyToStringOrNull(product.originalPrice),
+    };
+  }
+
+  private serializeOrder<
+    T extends {
+      subtotal: Prisma.Decimal;
+      shippingCost: Prisma.Decimal;
+      discount: Prisma.Decimal;
+      total: Prisma.Decimal;
+      items: {
+        unitPrice: Prisma.Decimal;
+        lineTotal: Prisma.Decimal;
+      }[];
+    },
+  >(order: T) {
+    return {
+      ...order,
+      subtotal: moneyToString(order.subtotal),
+      shippingCost: moneyToString(order.shippingCost),
+      discount: moneyToString(order.discount),
+      total: moneyToString(order.total),
+      items: order.items.map((item) => ({
+        ...item,
+        unitPrice: moneyToString(item.unitPrice),
+        lineTotal: moneyToString(item.lineTotal),
+      })),
+    };
+  }
+
+  private serializeCustomerOrder<
+    T extends { total: Prisma.Decimal },
+  >(order: T) {
+    return {
+      ...order,
+      total: moneyToString(order.total),
+    };
   }
 
   private generateSlug(name: string): string {
@@ -333,7 +394,7 @@ export class AdminService {
     ]);
 
     return {
-      data: orders,
+      data: orders.map((order) => this.serializeOrder(order)),
       meta: {
         total,
         page,
@@ -364,7 +425,7 @@ export class AdminService {
       throw new NotFoundException("Order not found");
     }
 
-    return order;
+    return this.serializeOrder(order);
   }
 
   async updateOrderStatus(id: number, dto: UpdateOrderStatusDto) {
@@ -404,11 +465,13 @@ export class AdminService {
       );
     }
 
-    return this.prisma.order.update({
+    const updated = await this.prisma.order.update({
       where: { id },
       data: { status: dto.status },
       include: { items: true },
     });
+
+    return this.serializeOrder(updated);
   }
 
   async updatePaymentStatus(id: number, dto: UpdatePaymentStatusDto) {
@@ -435,11 +498,13 @@ export class AdminService {
       );
     }
 
-    return this.prisma.order.update({
+    const updated = await this.prisma.order.update({
       where: { id },
       data: { paymentStatus: dto.status },
       include: { items: true },
     });
+
+    return this.serializeOrder(updated);
   }
 
 // Customers Methods
@@ -523,7 +588,12 @@ async findAllCustomers(query: {
       throw new NotFoundException("Customer not found");
     }
 
-    return customer;
+    return {
+      ...customer,
+      orders: customer.orders.map((order) =>
+        this.serializeCustomerOrder(order),
+      ),
+    };
   }
 
   async updateCustomerStatus(
@@ -642,7 +712,7 @@ async findInventoryProducts(query: {
     ]);
 
     return {
-      data: products,
+      data: products.map((product) => this.serializeProduct(product)),
       meta: {
         total,
         page,
@@ -666,7 +736,7 @@ async findInventoryProducts(query: {
       throw new NotFoundException("Product not found");
     }
 
-    return this.prisma.product.update({
+    const updated = await this.prisma.product.update({
       where: { id },
       data: {
         stock: dto.stock,
@@ -675,6 +745,8 @@ async findInventoryProducts(query: {
         category: true,
       },
     });
+
+    return this.serializeProduct(updated);
   }
 
 }

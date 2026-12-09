@@ -4,6 +4,12 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import {
+  moneyToString,
+  multiplyMoney,
+  sumMoney,
+  toMoney,
+} from "../common/money.js";
 import { AddToCartDto } from "./dto/add-to-cart.dto/add-to-cart.dto.js";
 
 @Injectable()
@@ -40,34 +46,37 @@ export class CartService {
       },
     });
 
-    const items = cart.items.map((item) => {
-      const subtotal = Number(item.product.price) * item.quantity;
+    const itemTotals = cart.items.map((item) => ({
+      item,
+      subtotal: multiplyMoney(
+        toMoney(item.product.price.toString()),
+        item.quantity,
+      ),
+    }));
 
-      return {
-        id: item.id,
-        productId: item.productId,
-        quantity: item.quantity,
-        product: item.product,
-        subtotal: Number(subtotal.toFixed(2)),
-      };
-    });
-
-    const totalItems = items.reduce(
-      (total, item) => total + item.quantity,
+    const totalItems = itemTotals.reduce(
+      (total, { item }) => total + item.quantity,
       0,
     );
 
-    const totalPrice = items.reduce(
-      (total, item) => total + item.subtotal,
-      0,
+    const totalPrice = sumMoney(
+      itemTotals.map(({ subtotal }) => subtotal),
     );
+
+    const items = itemTotals.map(({ item, subtotal }) => ({
+      id: item.id,
+      productId: item.productId,
+      quantity: item.quantity,
+      product: item.product,
+      subtotal: moneyToString(subtotal),
+    }));
 
     return {
       id: cart.id,
       userId: cart.userId,
       items,
       totalItems,
-      totalPrice: Number(totalPrice.toFixed(2)),
+      totalPrice: moneyToString(totalPrice),
       createdAt: cart.createdAt,
       updatedAt: cart.updatedAt,
     };
@@ -217,7 +226,7 @@ export class CartService {
         message: "Cart is already empty",
         items: [],
         totalItems: 0,
-        totalPrice: 0,
+        totalPrice: "0.000",
       };
     }
 

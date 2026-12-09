@@ -4,6 +4,10 @@ import {
 } from "@nestjs/common";
 import { AddToWishlistDto } from "./dto/add-to-wishlist.dto/add-to-wishlist.dto.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import {
+  moneyToString,
+  moneyToStringOrNull,
+} from "../common/money.js";
 
 @Injectable()
 export class WishlistService {
@@ -38,7 +42,14 @@ export class WishlistService {
     return {
         id: wishlist.id,
         userId: wishlist.userId,
-        items: wishlist.items,
+        items: wishlist.items.map((item) => ({
+        ...item,
+        product: {
+            ...item.product,
+            price: moneyToString(item.product.price),
+            originalPrice: moneyToStringOrNull(item.product.originalPrice),
+        },
+        })),
         totalItems: wishlist.items.length,
         createdAt: wishlist.createdAt,
         updatedAt: wishlist.updatedAt,

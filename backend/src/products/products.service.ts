@@ -1,6 +1,24 @@
 import { FindProductsQueryDto } from "./dto/find-products-query.dto.js";
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { Prisma } from "../generated/prisma/client.js";
+import {
+  moneyToString,
+  moneyToStringOrNull,
+} from "../common/money.js";
+
+function serializeProduct<
+  T extends {
+    price: Prisma.Decimal;
+    originalPrice: Prisma.Decimal | null;
+  },
+>(product: T) {
+  return {
+    ...product,
+    price: moneyToString(product.price),
+    originalPrice: moneyToStringOrNull(product.originalPrice),
+  };
+}
 
 @Injectable()
 export class ProductsService {
@@ -73,7 +91,7 @@ export class ProductsService {
     ]);
 
     return {
-      data: products,
+      data: products.map((product) => serializeProduct(product)),
       meta: {
         total,
         page,
@@ -107,7 +125,7 @@ export class ProductsService {
       throw new NotFoundException(`Product with ID ${id} not found`);
     }
 
-    return product;
+    return serializeProduct(product);
   }
 
   async findOneBySlug(slug: string) {
@@ -131,6 +149,6 @@ export class ProductsService {
       throw new NotFoundException(`Product with slug "${slug}" not found`);
     }
 
-    return product;
+    return serializeProduct(product);
   }
 }

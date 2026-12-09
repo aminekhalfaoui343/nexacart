@@ -14,6 +14,8 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 
+import { IsPositiveMoneyString } from "../../../common/validators/is-money.decorator.js";
+
 export class CreateProductDto {
   @ApiProperty({ example: "Nova Pro 14 Laptop" })
   @IsString()
@@ -37,18 +39,16 @@ export class CreateProductDto {
   @MaxLength(100)
   sku: string;
 
-  @ApiProperty({ example: 1099.99, minimum: 0.01 })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0.01)
-  price: number;
+  @ApiProperty({ example: "1099.999", type: String })
+  @IsString()
+  @IsPositiveMoneyString()
+  price: string;
 
-  @ApiPropertyOptional({ example: 1299.99 })
+  @ApiPropertyOptional({ example: "1299.999", type: String })
   @IsOptional()
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0.01)
-  originalPrice?: number;
+  @IsString()
+  @IsPositiveMoneyString()
+  originalPrice?: string;
 
   @ApiPropertyOptional({ example: 4.8, minimum: 0, maximum: 5 })
   @IsOptional()

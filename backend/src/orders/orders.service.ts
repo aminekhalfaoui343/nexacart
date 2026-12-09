@@ -7,6 +7,14 @@ import {
 import { randomUUID } from "node:crypto";
 
 import { PrismaService } from "../prisma/prisma.service.js";
+import {
+  isMoneyWithinCapacity,
+  moneyToString,
+  multiplyMoney,
+  roundMoney,
+  sumMoney,
+  toMoney,
+} from "../common/money.js";
 import { CreateOrderDto } from "./dto/create-order.dto/create-order.dto.js";
 import { FindOrdersQueryDto } from "./dto/find-orders-query.dto/find-orders-query.dto.js";
 
@@ -32,10 +40,8 @@ export class OrdersService {
         throw new BadRequestException("Your cart is empty");
       }
 
-      // 2. Validate products and calculate the subtotal in cents.
-      let subtotalCents = 0;
-
-      for (const item of cart.items) {
+      // 2. Validate products and calculate line totals at millime precision.
+      const lineItems = cart.items.map((item) => {
         const product = item.product;
 
         if (!product.isActive) {
@@ -50,11 +56,26 @@ export class OrdersService {
           );
         }
 
-        const unitPriceCents = Math.round(
-          Number(product.price) * 100,
-        );
+        const unitPrice = toMoney(product.price.toString());
+        const lineTotal = multiplyMoney(unitPrice, item.quantity);
 
-        subtotalCents += unitPriceCents * item.quantity;
+        if (!isMoneyWithinCapacity(lineTotal)) {
+          throw new BadRequestException(
+            `Line total for ${product.name} exceeds the maximum supported amount`,
+          );
+        }
+
+        return { item, unitPrice, lineTotal };
+      });
+
+      const subtotal = sumMoney(
+        lineItems.map((lineItem) => lineItem.lineTotal),
+      );
+
+      if (!isMoneyWithinCapacity(subtotal)) {
+        throw new BadRequestException(
+          "Order subtotal exceeds the maximum supported amount",
+        );
       }
 
       // 3. Reserve stock using conditional database updates.
@@ -83,11 +104,18 @@ export class OrdersService {
       }
 
       // 4. Calculate order totals.
-      const shippingCostCents = 0;
-      const discountCents = 0;
+      const shippingCost = toMoney("0");
+      const discount = toMoney("0");
 
-      const totalCents =
-        subtotalCents + shippingCostCents - discountCents;
+      const total = roundMoney(
+        subtotal.plus(shippingCost).minus(discount),
+      );
+
+      if (!isMoneyWithinCapacity(total)) {
+        throw new BadRequestException(
+          "Order total exceeds the maximum supported amount",
+        );
+      }
 
       // 5. Create the order and its historical item snapshots.
       const order = await tx.order.create({
@@ -99,10 +127,10 @@ export class OrdersService {
           paymentStatus: "PENDING",
           paymentMethod: "CASH_ON_DELIVERY",
 
-          subtotal: (subtotalCents / 100).toFixed(2),
-          shippingCost: (shippingCostCents / 100).toFixed(2),
-          discount: (discountCents / 100).toFixed(2),
-          total: (totalCents / 100).toFixed(2),
+          subtotal: moneyToString(subtotal),
+          shippingCost: moneyToString(shippingCost),
+          discount: moneyToString(discount),
+          total: moneyToString(total),
 
           customerEmail: dto.customerEmail.trim().toLowerCase(),
           customerPhone: dto.customerPhone.trim(),
@@ -115,24 +143,15 @@ export class OrdersService {
           notes: dto.notes?.trim(),
 
           items: {
-            create: cart.items.map((item) => {
-              const unitPriceCents = Math.round(
-                Number(item.product.price) * 100,
-              );
-
-              const lineTotalCents =
-                unitPriceCents * item.quantity;
-
-              return {
-                productId: item.productId,
-                productName: item.product.name,
-                productSku: item.product.sku,
-                imageUrl: item.product.imageUrl,
-                unitPrice: (unitPriceCents / 100).toFixed(2),
-                quantity: item.quantity,
-                lineTotal: (lineTotalCents / 100).toFixed(2),
-              };
-            }),
+            create: lineItems.map(({ item, unitPrice, lineTotal }) => ({
+              productId: item.productId,
+              productName: item.product.name,
+              productSku: item.product.sku,
+              imageUrl: item.product.imageUrl,
+              unitPrice: moneyToString(unitPrice),
+              quantity: item.quantity,
+              lineTotal: moneyToString(lineTotal),
+            })),
           },
         },
         include: {

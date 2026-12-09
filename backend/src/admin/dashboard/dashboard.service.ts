@@ -1,11 +1,24 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service.js";
 import { OrderStatus, Prisma } from "../../generated/prisma/client.js";
+import {
+  moneyToString,
+  sumMoney,
+  toMoney,
+} from "../../common/money.js";
 import { FindSalesQueryDto } from "./dto/find-sales-query/find-sales-query.js";
 
 @Injectable()
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
+
+  private toLocalDateKey(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+  }
 
   async getOverview() {
     const [
@@ -63,7 +76,7 @@ export class DashboardService {
       totalProducts,
       lowStockProducts,
       outOfStockProducts,
-      totalRevenue: Number(revenueResult._sum.total ?? 0),
+      totalRevenue: moneyToString(revenueResult._sum.total ?? toMoney("0")),
     };
   }
 
@@ -94,46 +107,50 @@ export class DashboardService {
 
     const salesByDay = new Map<
         string,
-        { revenue: number; orders: number }
+        { revenue: Prisma.Decimal; orders: number }
     >();
 
     for (let i = 0; i < days; i++) {
         const date = new Date(startDate);
         date.setDate(date.getDate() + i);
 
-        const key = date.toISOString().slice(0, 10);
+        const key = this.toLocalDateKey(date);
 
         salesByDay.set(key, {
-        revenue: 0,
+        revenue: toMoney("0"),
         orders: 0,
         });
     }
 
     for (const order of orders) {
-        const key = order.createdAt.toISOString().slice(0, 10);
+        const key = this.toLocalDateKey(order.createdAt);
         const day = salesByDay.get(key);
 
         if (day) {
-        day.revenue += Number(order.total);
+        day.revenue = day.revenue.plus(order.total);
         day.orders += 1;
         }
     }
 
-    const data = Array.from(salesByDay.entries()).map(
+    const dailyData = Array.from(salesByDay.entries()).map(
         ([date, values]) => ({
         date,
-        revenue: Number(values.revenue.toFixed(2)),
+        revenue: values.revenue,
         orders: values.orders,
         }),
     );
 
     return {
         period: `${days} days`,
-        totalRevenue: Number(
-        data.reduce((sum, day) => sum + day.revenue, 0).toFixed(2),
+        totalRevenue: moneyToString(
+        sumMoney(dailyData.map((day) => day.revenue)),
         ),
-        totalOrders: data.reduce((sum, day) => sum + day.orders, 0),
-        data,
+        totalOrders: dailyData.reduce((sum, day) => sum + day.orders, 0),
+        data: dailyData.map((day) => ({
+        date: day.date,
+        revenue: moneyToString(day.revenue),
+        orders: day.orders,
+        })),
     };
   }
   
@@ -286,7 +303,9 @@ export class DashboardService {
             ? snapshot?.imageUrl ?? product?.imageUrl ?? null
             : product.imageUrl,
           quantitySold: Number(row._sum.quantity ?? 0),
-          revenue: Number(row._sum.lineTotal ?? 0),
+          revenue: moneyToString(
+            row._sum.lineTotal ?? toMoney("0"),
+          ),
           ordersCount: ordersByProductId.get(productId) ?? 0,
         },
       ];
@@ -329,7 +348,10 @@ export class DashboardService {
     });
 
     return {
-        data: orders,
+        data: orders.map((order) => ({
+        ...order,
+        total: moneyToString(order.total),
+        })),
         total: orders.length,
     };
  }
